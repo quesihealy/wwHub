@@ -24,7 +24,10 @@ defmodule WwHub.Dreamflows do
 
   @doc "Fetches the live report and returns `{:ok, %{title:, reaches:}}`."
   def fetch do
-    case Req.get(@url, headers: [{"user-agent", "wwHub/0.1 (personal flow calendar)"}], retry: :transient) do
+    case Req.get(@url,
+           headers: [{"user-agent", "wwHub/0.1 (personal flow calendar)"}],
+           retry: :transient
+         ) do
       {:ok, %{status: 200, body: body}} -> {:ok, parse(body)}
       {:ok, %{status: status}} -> {:error, "Dreamflows returned HTTP #{status}"}
       {:error, exception} -> {:error, Exception.message(exception)}
@@ -76,7 +79,12 @@ defmodule WwHub.Dreamflows do
       |> Enum.map(&parse_flow/1)
 
     %Reach{
-      id: row |> Floki.find("td.RivCol a") |> Floki.attribute("name") |> List.first("") |> String.replace_prefix("Site", ""),
+      id:
+        row
+        |> Floki.find("td.RivCol a")
+        |> Floki.attribute("name")
+        |> List.first("")
+        |> String.replace_prefix("Site", ""),
       river: row |> Floki.find("td.RivCol") |> Floki.text() |> clean(),
       place: row |> Floki.find("td.PlcCol a.Place") |> Floki.text() |> clean(),
       kind: kind(place_cell),
@@ -97,7 +105,9 @@ defmodule WwHub.Dreamflows do
     end
   end
 
-  defp flow_cell?({"td", attrs, _}), do: Map.has_key?(@statuses, :proplists.get_value("class", attrs, nil))
+  defp flow_cell?({"td", attrs, _}),
+    do: Map.has_key?(@statuses, :proplists.get_value("class", attrs, nil))
+
   defp flow_cell?(_), do: false
 
   defp parse_flow({"td", attrs, _} = cell) do
@@ -124,8 +134,11 @@ defmodule WwHub.Dreamflows do
 
   defp parse_date(text) do
     case Regex.run(~r/(\d{2})\/(\d{2})\/(\d{2})/, text) do
-      [_, m, d, y] -> Date.new!(2000 + String.to_integer(y), String.to_integer(m), String.to_integer(d))
-      nil -> nil
+      [_, m, d, y] ->
+        Date.new!(2000 + String.to_integer(y), String.to_integer(m), String.to_integer(d))
+
+      nil ->
+        nil
     end
   end
 
@@ -144,7 +157,8 @@ defmodule WwHub.Dreamflows do
     end
   end
 
-  defp clean(text), do: text |> String.replace(" ", " ") |> String.replace(~r/\s+/, " ") |> String.trim()
+  defp clean(text),
+    do: text |> String.replace(" ", " ") |> String.replace(~r/\s+/, " ") |> String.trim()
 
   # The page doesn't declare a charset and is served as latin-1.
   defp to_utf8(body) do

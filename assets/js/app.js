@@ -23,9 +23,37 @@ import {LiveSocket} from "phoenix_live_view"
 import topbar from "../vendor/topbar"
 
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
+const FAVORITES_KEY = "wwhub:favorites"
+
+let Hooks = {}
+
+// Favorites live in the browser; the LiveView asks to load and save them.
+Hooks.Favorites = {
+  mounted() {
+    let ids = []
+    try { ids = JSON.parse(localStorage.getItem(FAVORITES_KEY)) || [] } catch (_e) {}
+    this.pushEvent("load_favorites", {ids})
+    this.handleEvent("save_favorites", ({ids}) => {
+      try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(ids)) } catch (_e) {}
+    })
+  }
+}
+
+// Render an ISO timestamp in the viewer's own timezone.
+Hooks.LocalTime = {
+  mounted() { this.format() },
+  updated() { this.format() },
+  format() {
+    let ts = this.el.dataset.ts
+    if (!ts) return
+    this.el.textContent = new Date(ts).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"})
+  }
+}
+
 let liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
-  params: {_csrf_token: csrfToken}
+  params: {_csrf_token: csrfToken},
+  hooks: Hooks
 })
 
 // Show progress bar on live navigation and form submits

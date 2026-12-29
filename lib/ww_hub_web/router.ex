@@ -17,7 +17,7 @@ defmodule WwHubWeb.Router do
   scope "/", WwHubWeb do
     pipe_through :browser
 
-    get "/", PageController, :home
+    live "/", CalendarLive
   end
 
   # Other scopes may use custom stacks.

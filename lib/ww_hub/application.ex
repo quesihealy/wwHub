@@ -11,8 +11,7 @@ defmodule WwHub.Application do
       WwHubWeb.Telemetry,
       {DNSCluster, query: Application.get_env(:ww_hub, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: WwHub.PubSub},
-      # Start a worker by calling: WwHub.Worker.start_link(arg)
-      # {WwHub.Worker, arg},
+      {WwHub.Conditions, Application.get_env(:ww_hub, WwHub.Conditions, [])},
       # Start to serve requests, typically the last entry
       WwHubWeb.Endpoint
     ]

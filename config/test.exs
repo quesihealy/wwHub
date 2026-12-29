@@ -16,3 +16,6 @@ config :phoenix, :plug_init_mode, :runtime
 # Enable helpful, but potentially expensive runtime checks
 config :phoenix_live_view,
   enable_expensive_runtime_checks: true
+
+# Don't hit Dreamflows or Open-Meteo from tests.
+config :ww_hub, WwHub.Conditions, auto_refresh: false
