@@ -458,48 +458,61 @@ defmodule WwHubWeb.CalendarLive do
       assign(assigns,
         status: status,
         weather: weather,
-        wx: weather && Weather.describe(weather.code)
+        wx: weather && Weather.describe(weather.code),
+        # In flow-forecast columns, pin the weather to the bottom of the cell so
+        # it lines up across the row regardless of how many gauge lines there are.
+        split?: assigns.forecast? and not is_nil(weather)
       )
 
     ~H"""
     <td
-      class={[
-        "border-l border-zinc-100 px-2 py-1.5 text-center align-top dark:border-zinc-800",
-        status_class(@status)
-      ]}
+      class={
+        [
+          "border-l border-zinc-100 px-2 py-1.5 text-center align-top dark:border-zinc-800",
+          # A 1px height lets the inner h-full stretch to the row's height.
+          @split? && "h-px",
+          status_class(@status)
+        ]
+      }
       title={tooltip(@flow, @weather, @wx)}
     >
-      <div class="font-semibold tabular-nums">
-        {cond do
-          @flow && @flow.text != "" -> @flow.text
-          @forecast? -> "?"
-          true -> "—"
-        end}
-      </div>
-      <div :if={@flow && @flow[:source] == :actual} class="text-[11px] leading-tight opacity-70">
-        {if @flow.estimate?, do: "est", else: "gauge"} {short_time(@flow.time)}
-      </div>
-      <div
-        :if={@flow && @flow[:source] == :actual && @flow.forecast && @flow.forecast.text != ""}
-        class="text-[11px] leading-tight opacity-60"
-      >
-        fantasy {@flow.forecast.text}
-      </div>
-      <div
-        :if={@today? && @flow && @flow[:source] == :forecast && @flow.text != ""}
-        class="text-[11px] leading-tight opacity-70"
-      >
-        forecast
-      </div>
-      <div :if={@weather} class="whitespace-nowrap text-xs">
-        <span class="text-sm">{elem(@wx, 0)}</span>
-        <span class="opacity-80">{round(@weather.high)}°/{round(@weather.low)}°</span>
-      </div>
-      <div
-        :if={@weather && is_number(@weather.precip) && @weather.precip >= 0.05}
-        class="text-xs text-sky-700 dark:text-sky-400"
-      >
-        {:erlang.float_to_binary(@weather.precip / 1, decimals: 1)}″
+      <div class={@split? && "flex h-full flex-col justify-between gap-1"}>
+        <div>
+          <div class="font-semibold tabular-nums">
+            {cond do
+              @flow && @flow.text != "" -> @flow.text
+              @forecast? -> "?"
+              true -> "—"
+            end}
+          </div>
+          <div :if={@flow && @flow[:source] == :actual} class="text-[11px] leading-tight opacity-70">
+            {if @flow.estimate?, do: "est", else: "gauge"} {short_time(@flow.time)}
+          </div>
+          <div
+            :if={@flow && @flow[:source] == :actual && @flow.forecast && @flow.forecast.text != ""}
+            class="text-[11px] leading-tight opacity-60"
+          >
+            fantasy {@flow.forecast.text}
+          </div>
+          <div
+            :if={@today? && @flow && @flow[:source] == :forecast && @flow.text != ""}
+            class="text-[11px] leading-tight opacity-70"
+          >
+            forecast
+          </div>
+        </div>
+        <div :if={@weather}>
+          <div class="whitespace-nowrap text-xs">
+            <span class="text-sm">{elem(@wx, 0)}</span>
+            <span class="opacity-80">{round(@weather.high)}°/{round(@weather.low)}°</span>
+          </div>
+          <div
+            :if={@weather && is_number(@weather.precip) && @weather.precip >= 0.05}
+            class="text-xs text-sky-700 dark:text-sky-400"
+          >
+            {:erlang.float_to_binary(@weather.precip / 1, decimals: 1)}″
+          </div>
+        </div>
       </div>
     </td>
     """
