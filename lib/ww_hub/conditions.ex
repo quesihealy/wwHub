@@ -14,7 +14,9 @@ defmodule WwHub.Conditions do
 
   @topic "conditions"
   @table __MODULE__
-  @refresh_every :timer.minutes(30)
+  # Gauge readings change through the day; weather forecasts don't need to.
+  @refresh_every :timer.minutes(15)
+  @weather_every :timer.minutes(60)
   @retry_after :timer.minutes(5)
   # Ignore manual refreshes this soon after the last one, to stay polite to Dreamflows.
   @min_manual_gap :timer.minutes(2)
@@ -93,25 +95,48 @@ defmodule WwHub.Conditions do
   end
 
   defp refresh_flows(snapshot) do
-    case Dreamflows.fetch() do
-      {:ok, %{reaches: reaches, title: title}} ->
+    snapshot =
+      case Dreamflows.fetch() do
+        {:ok, %{reaches: reaches, title: title}} ->
+          %{snapshot | forecast_reaches: reaches, report_title: title, errors: []}
+
+        {:error, reason} ->
+          Logger.warning("Dreamflows fetch failed: #{reason}")
+          %{snapshot | errors: ["Flows: #{reason}"]}
+      end
+
+    # Today's column shows the latest actual gauge reading where there is one.
+    case Dreamflows.fetch_realtime() do
+      {:ok, realtime} ->
         %{
           snapshot
-          | reaches: reaches,
-            report_title: title,
-            flows_updated_at: DateTime.utc_now(),
-            errors: []
+          | reaches: Dreamflows.merge_actuals(snapshot.forecast_reaches, realtime),
+            flows_updated_at: DateTime.utc_now()
         }
 
       {:error, reason} ->
-        Logger.warning("Dreamflows fetch failed: #{reason}")
-        %{snapshot | errors: ["Flows: #{reason}"]}
+        Logger.warning("Dreamflows realtime fetch failed: #{reason}")
+
+        %{
+          snapshot
+          | reaches: snapshot.forecast_reaches,
+            errors: snapshot.errors ++ ["Gauge readings: #{reason}"]
+        }
     end
   end
 
   defp refresh_weather(%{reaches: []} = snapshot), do: snapshot
 
   defp refresh_weather(snapshot) do
+    if weather_stale?(snapshot), do: fetch_weather(snapshot), else: snapshot
+  end
+
+  defp weather_stale?(%{weather_updated_at: nil}), do: true
+
+  defp weather_stale?(%{weather_updated_at: at}),
+    do: DateTime.diff(DateTime.utc_now(), at, :millisecond) >= @weather_every - :timer.minutes(1)
+
+  defp fetch_weather(snapshot) do
     coords =
       for %{lat: lat, lon: lon} <- snapshot.reaches, is_number(lat), is_number(lon), uniq: true do
         coord_key(lat, lon)
@@ -160,6 +185,7 @@ defmodule WwHub.Conditions do
   defp empty do
     %{
       reaches: [],
+      forecast_reaches: [],
       weather: %{},
       dates: [],
       report_title: nil,

@@ -24,18 +24,39 @@ import topbar from "../vendor/topbar"
 
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const FAVORITES_KEY = "wwhub:favorites"
+const NEARBY_KEY = "wwhub:nearby"
+
+const load = (key, fallback) => {
+  try { return JSON.parse(localStorage.getItem(key)) || fallback } catch (_e) { return fallback }
+}
+const save = (key, value) => {
+  try { localStorage.setItem(key, JSON.stringify(value)) } catch (_e) {}
+}
 
 let Hooks = {}
 
-// Favorites live in the browser; the LiveView asks to load and save them.
-Hooks.Favorites = {
+// Favorites and "near me" settings live in the browser; the LiveView asks to
+// load and save them, and asks for the browser's location when needed.
+Hooks.Prefs = {
   mounted() {
-    let ids = []
-    try { ids = JSON.parse(localStorage.getItem(FAVORITES_KEY)) || [] } catch (_e) {}
-    this.pushEvent("load_favorites", {ids})
-    this.handleEvent("save_favorites", ({ids}) => {
-      try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(ids)) } catch (_e) {}
-    })
+    let nearby = load(NEARBY_KEY, {})
+    this.pushEvent("load_prefs", {ids: load(FAVORITES_KEY, []), ...nearby})
+    this.handleEvent("save_favorites", ({ids}) => save(FAVORITES_KEY, ids))
+    this.handleEvent("save_nearby", (nearby) => save(NEARBY_KEY, nearby))
+    this.handleEvent("request_location", () => this.locate())
+  },
+  locate() {
+    if (!navigator.geolocation) {
+      this.pushEvent("location_error", {message: "This browser can't share its location"})
+      return
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({coords}) => this.pushEvent("location", {lat: coords.latitude, lon: coords.longitude}),
+      (err) => this.pushEvent("location_error", {
+        message: err.code === err.PERMISSION_DENIED ? "Location access was blocked" : "Couldn't get your location"
+      }),
+      {maximumAge: 10 * 60 * 1000, timeout: 15000}
+    )
   }
 }
 

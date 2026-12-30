@@ -1,13 +1,18 @@
 defmodule WwHub.Dreamflows do
   @moduledoc """
-  Fetches and parses the Dreamflows "Fantasy" (future) flows report.
+  Fetches and parses Dreamflows flow data.
 
-  The report is a single HTML table, grouped into sections (regions), with a
-  4-day forecast per reach. Each forecast cell carries a CSS class that is
-  Dreamflows' own low/okay/high classification for that flow site.
+  The "Fantasy" (future) report is a single HTML table, grouped into sections
+  (regions), with a 4-day forecast per reach. Each forecast cell carries a CSS
+  class that is Dreamflows' own low/okay/high classification for that flow site.
+
+  The realtime CSV has the latest actual gauge reading per site, keyed by the
+  same site ids, and is used in place of the forecast for today.
   """
 
   @url "https://www.dreamflows.com/flows.php?page=fant&zone=canv&form=norm"
+  @realtime_url "https://www.dreamflows.com/realtime.csv.php"
+  @headers [{"user-agent", "wwHub/0.1 (personal flow calendar)"}]
 
   defmodule Reach do
     @moduledoc false
@@ -19,16 +24,20 @@ defmodule WwHub.Dreamflows do
     "FlowOk" => :ok,
     "FlowHi" => :high,
     "FlowFz" => :frozen,
-    "FlowNa" => :unknown
+    "FlowNa" => :unknown,
+    # "Optimum" in the realtime report, which is within the okay range.
+    "FlowPf" => :ok
   }
 
-  @doc "Fetches the live report and returns `{:ok, %{title:, reaches:}}`."
-  def fetch do
-    case Req.get(@url,
-           headers: [{"user-agent", "wwHub/0.1 (personal flow calendar)"}],
-           retry: :transient
-         ) do
-      {:ok, %{status: 200, body: body}} -> {:ok, parse(body)}
+  @doc "Fetches the forecast report and returns `{:ok, %{title:, reaches:}}`."
+  def fetch, do: get(@url, &parse/1)
+
+  @doc "Fetches the realtime report and returns `{:ok, %{date:, readings:}}`."
+  def fetch_realtime, do: get(@realtime_url, &parse_realtime/1)
+
+  defp get(url, parse) do
+    case Req.get(url, headers: @headers, retry: :transient) do
+      {:ok, %{status: 200, body: body}} -> {:ok, parse.(body)}
       {:ok, %{status: status}} -> {:error, "Dreamflows returned HTTP #{status}"}
       {:error, exception} -> {:error, Exception.message(exception)}
     end
@@ -49,7 +58,125 @@ defmodule WwHub.Dreamflows do
       |> Floki.find("table.DataTable tr")
       |> Enum.reduce({[], nil, []}, &parse_row/2)
 
-    %{title: title, reaches: Enum.reverse(reaches)}
+    # A few gauges are listed under more than one section; keep the first.
+    %{title: title, reaches: reaches |> Enum.reverse() |> Enum.uniq_by(& &1.id)}
+  end
+
+  @doc """
+  Parses the realtime CSV into the report date and a map of site id to the
+  latest reading. Readings from before the report date are dropped as stale.
+  """
+  def parse_realtime(csv) do
+    lines = csv |> to_utf8() |> String.split(~r/\r?\n/, trim: true)
+
+    date =
+      Enum.find_value(lines, fn line ->
+        case Regex.run(~r/^Generated: (\d{4}-\d{2}-\d{2})/, line) do
+          [_, date] -> Date.from_iso8601!(date)
+          nil -> nil
+        end
+      end)
+
+    readings =
+      lines
+      |> Enum.drop_while(&(not String.starts_with?(&1, "RiverId,")))
+      |> Enum.drop(1)
+      |> Enum.map(&parse_reading/1)
+      |> Enum.reject(&(is_nil(&1) or &1.date != date))
+      |> Map.new(&{&1.id, &1})
+
+    %{date: date, readings: readings}
+  end
+
+  defp parse_reading(line) do
+    case split_csv(line) do
+      [
+        id,
+        _river,
+        _place,
+        date,
+        time,
+        confidence,
+        _dev,
+        flow,
+        unit,
+        _slope,
+        gage,
+        gage_unit | rest
+      ] ->
+        status = Map.get(@statuses, List.last(rest), :unknown)
+
+        {flow, text} =
+          cond do
+            flow =~ ~r/^\d+$/ -> {String.to_integer(flow), format_flow(flow, unit)}
+            # Estimates outside the model's range come through as "Low" / "High".
+            flow != "" -> {nil, flow}
+            gage != "" -> {nil, "#{gage} #{gage_unit}"}
+            true -> {nil, nil}
+          end
+
+        if text do
+          %{
+            id: id,
+            date: Date.from_iso8601!(date),
+            time: time,
+            status: status,
+            flow: flow,
+            text: text,
+            # A percentage confidence means Dreamflows estimated the flow.
+            estimate?: confidence =~ ~r/^\d+$/
+          }
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  # Fields are comma separated, optionally double-quoted.
+  defp split_csv(line) do
+    ~r/(?:^|,)(?:"([^"]*)"|([^,]*))/
+    |> Regex.scan(line)
+    |> Enum.map(fn
+      [_, quoted, unquoted] -> quoted <> unquoted
+      [_, quoted] -> quoted
+    end)
+  end
+
+  defp format_flow(flow, unit) do
+    number =
+      flow
+      |> String.reverse()
+      |> String.replace(~r/(\d{3})(?=\d)/, "\\1,")
+      |> String.reverse()
+
+    if unit in ["cfs", ""], do: number, else: "#{number} #{unit}"
+  end
+
+  @doc """
+  Replaces each reach's forecast for the realtime report's date with the latest
+  actual gauge reading, keeping the forecast alongside for reference.
+  """
+  def merge_actuals(reaches, %{date: date, readings: readings}) do
+    Enum.map(reaches, fn reach ->
+      case readings[reach.id] do
+        nil ->
+          reach
+
+        reading ->
+          day = %{
+            status: reading.status,
+            flow: reading.flow,
+            text: reading.text,
+            source: :actual,
+            time: reading.time,
+            estimate?: reading.estimate?,
+            forecast: reach.days[date]
+          }
+
+          %{reach | days: Map.put(reach.days, date, day)}
+      end
+    end)
   end
 
   defp parse_row(row, {acc, section, dates} = state) do
@@ -120,7 +247,7 @@ defmodule WwHub.Dreamflows do
         :error -> nil
       end
 
-    %{status: status, flow: flow, text: text}
+    %{status: status, flow: flow, text: text, source: :forecast}
   end
 
   defp coords(row) do

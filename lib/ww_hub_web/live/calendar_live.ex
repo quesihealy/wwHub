@@ -1,7 +1,9 @@
 defmodule WwHubWeb.CalendarLive do
   use WwHubWeb, :live_view
 
-  alias WwHub.{Conditions, Weather}
+  alias WwHub.{Conditions, Geo, Weather}
+
+  @radii [25, 50, 100, 150]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -11,6 +13,7 @@ defmodule WwHubWeb.CalendarLive do
      socket
      |> assign(page_title: "Flow Calendar", favorites: MapSet.new())
      |> assign(section: "all", query: "", favorites_only: false, runnable_only: false)
+     |> assign(near_me: false, radius: 50, location: nil, location_status: nil, place: nil)
      |> assign_snapshot(Conditions.snapshot())}
   end
 
@@ -19,8 +22,29 @@ defmodule WwHubWeb.CalendarLive do
     do: {:noreply, assign_snapshot(socket, snapshot)}
 
   @impl true
-  def handle_event("load_favorites", %{"ids" => ids}, socket) when is_list(ids) do
-    {:noreply, socket |> assign(favorites: MapSet.new(ids, &to_string/1)) |> assign_rows()}
+  # Sent by the Prefs hook on connect with whatever this browser has saved.
+  def handle_event("load_prefs", params, socket) do
+    socket =
+      socket
+      |> assign(
+        favorites: MapSet.new(List.wrap(params["ids"]), &to_string/1),
+        near_me: params["near_me"] == true,
+        radius: parse_radius(params["radius"], socket.assigns.radius)
+      )
+
+    socket =
+      cond do
+        not socket.assigns.near_me ->
+          socket
+
+        is_binary(params["place"]) and params["place"] != "" ->
+          lookup_place(socket, params["place"])
+
+        true ->
+          request_location(socket)
+      end
+
+    {:noreply, assign_rows(socket)}
   end
 
   def handle_event("toggle_favorite", %{"id" => id}, socket) do
@@ -37,15 +61,47 @@ defmodule WwHubWeb.CalendarLive do
   end
 
   def handle_event("filter", params, socket) do
+    near_me = params["near_me"] == "true"
+    turned_on? = near_me and not socket.assigns.near_me
+
+    socket =
+      socket
+      |> assign(
+        section: params["section"] || "all",
+        query: params["query"] || "",
+        favorites_only: params["favorites_only"] == "true",
+        runnable_only: params["runnable_only"] == "true",
+        near_me: near_me,
+        radius: parse_radius(params["radius"], socket.assigns.radius)
+      )
+
+    socket =
+      if turned_on? and is_nil(socket.assigns.location),
+        do: request_location(socket),
+        else: socket
+
+    {:noreply, socket |> save_nearby() |> assign_rows()}
+  end
+
+  def handle_event("use_my_location", _params, socket) do
+    {:noreply, socket |> assign(place: nil) |> request_location() |> save_nearby()}
+  end
+
+  def handle_event("set_place", %{"place" => place}, socket) do
+    {:noreply, socket |> lookup_place(place) |> save_nearby() |> assign_rows()}
+  end
+
+  # From the browser's geolocation API, via the Prefs hook.
+  def handle_event("location", %{"lat" => lat, "lon" => lon}, socket)
+      when is_number(lat) and is_number(lon) do
     {:noreply,
      socket
-     |> assign(
-       section: params["section"] || "all",
-       query: params["query"] || "",
-       favorites_only: params["favorites_only"] == "true",
-       runnable_only: params["runnable_only"] == "true"
-     )
+     |> assign(location: %{lat: lat, lon: lon, label: "your location"}, location_status: nil)
      |> assign_rows()}
+  end
+
+  def handle_event("location_error", %{"message" => message}, socket) do
+    {:noreply, assign(socket, location_status: {:error, message})}
   end
 
   def handle_event("refresh", _params, socket) do
@@ -53,8 +109,34 @@ defmodule WwHubWeb.CalendarLive do
     {:noreply, socket}
   end
 
+  defp request_location(socket) do
+    socket
+    |> assign(location_status: :locating)
+    |> push_event("request_location", %{})
+  end
+
+  defp lookup_place(socket, place) do
+    case Geo.geocode(place) do
+      {:ok, location} -> assign(socket, location: location, location_status: nil, place: place)
+      {:error, message} -> assign(socket, location_status: {:error, message})
+    end
+  end
+
+  # Only the toggle, radius and any typed place are saved, never GPS coordinates.
+  defp save_nearby(socket) do
+    %{near_me: near_me, radius: radius, place: place} = socket.assigns
+    push_event(socket, "save_nearby", %{near_me: near_me, radius: radius, place: place})
+  end
+
+  defp parse_radius(value, default) do
+    case Integer.parse(to_string(value)) do
+      {radius, ""} when radius in @radii -> radius
+      _ -> default
+    end
+  end
+
   defp assign_snapshot(socket, snapshot) do
-    {with_data, without_data} = Enum.split_with(snapshot.reaches, &has_forecast?/1)
+    {with_data, without_data} = Enum.split_with(snapshot.reaches, &has_data?/1)
 
     socket
     |> assign(
@@ -70,6 +152,7 @@ defmodule WwHubWeb.CalendarLive do
   defp assign_rows(socket) do
     %{reaches: reaches, section: section, query: query, favorites: favorites} = socket.assigns
     query = query |> String.trim() |> String.downcase()
+    distances = distances(socket.assigns)
 
     visible =
       Enum.filter(reaches, fn reach ->
@@ -77,29 +160,58 @@ defmodule WwHubWeb.CalendarLive do
           (query == "" or
              String.contains?(String.downcase("#{reach.river} #{reach.place}"), query)) and
           (not socket.assigns.favorites_only or MapSet.member?(favorites, reach.id)) and
-          (not socket.assigns.runnable_only or runnable?(reach))
+          (not socket.assigns.runnable_only or runnable?(reach)) and
+          (is_nil(distances) or within?(distances[reach.id], socket.assigns.radius))
       end)
 
-    # Favorites float to the top in their own group.
+    # Favorites float to the top in their own group. Nearby results are one
+    # list sorted by distance rather than grouped by region.
     {favs, rest} = Enum.split_with(visible, &MapSet.member?(favorites, &1.id))
+
+    {favs, rest_groups} =
+      if distances do
+        by_distance = &Enum.sort_by(&1, fn reach -> distances[reach.id] end)
+        %{radius: radius, location: location} = socket.assigns
+        {by_distance.(favs), [{"Within #{radius} mi of #{location.label}", by_distance.(rest)}]}
+      else
+        {favs, rest |> Enum.chunk_by(& &1.section) |> Enum.map(&{hd(&1).section, &1})}
+      end
+
     groups = if favs == [], do: [], else: [{"★ Favorites", favs}]
-    groups = groups ++ (rest |> Enum.chunk_by(& &1.section) |> Enum.map(&{hd(&1).section, &1}))
+    groups = groups ++ Enum.reject(rest_groups, fn {_, reaches} -> reaches == [] end)
 
     open_counts =
       Map.new(socket.assigns.snapshot.dates, fn date ->
         {date, Enum.count(visible, &(get_in(&1.days, [date, :status]) == :ok))}
       end)
 
-    assign(socket, groups: groups, visible_count: length(visible), open_counts: open_counts)
+    assign(socket,
+      groups: groups,
+      visible_count: length(visible),
+      open_counts: open_counts,
+      distances: distances || %{}
+    )
   end
 
-  defp has_forecast?(reach), do: Enum.any?(reach.days, fn {_, day} -> day.status != :unknown end)
+  # Miles from the chosen location to each gauge, or nil when not filtering by distance.
+  defp distances(%{near_me: true, location: %{lat: lat, lon: lon}, reaches: reaches}) do
+    for %{id: id, lat: rlat, lon: rlon} <- reaches, is_number(rlat), is_number(rlon), into: %{} do
+      {id, Geo.distance_miles({lat, lon}, {rlat, rlon})}
+    end
+  end
+
+  defp distances(_assigns), do: nil
+
+  defp within?(nil, _radius), do: false
+  defp within?(miles, radius), do: miles <= radius
+
+  defp has_data?(reach), do: Enum.any?(reach.days, fn {_, day} -> day.status != :unknown end)
   defp runnable?(reach), do: Enum.any?(reach.days, fn {_, day} -> day.status == :ok end)
 
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="calendar" phx-hook="Favorites" class="mx-auto max-w-screen-2xl space-y-4">
+    <div id="calendar" phx-hook="Prefs" class="mx-auto max-w-screen-2xl space-y-4">
       <header class="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 class="text-2xl font-semibold tracking-tight">Flow Calendar</h1>
@@ -115,11 +227,11 @@ defmodule WwHubWeb.CalendarLive do
             <a href="https://open-meteo.com/" class="underline hover:text-zinc-700" target="_blank">
               Open-Meteo
             </a>
-            weather · flows updated
+            weather · gauges updated
             <time id="flows-updated" phx-hook="LocalTime" data-ts={iso(@snapshot.flows_updated_at)}>
               —
             </time>
-            · auto-refreshes every 30 min
+            · today is the latest gauge reading · auto-refreshes every 15 min
           </p>
         </div>
         <button
@@ -173,8 +285,56 @@ defmodule WwHubWeb.CalendarLive do
             class="rounded border-zinc-300"
           /> Runnable in forecast
         </label>
+        <label class="inline-flex items-center gap-1.5">
+          <input
+            type="checkbox"
+            name="near_me"
+            value="true"
+            checked={@near_me}
+            class="rounded border-zinc-300"
+          /> Near me
+        </label>
+        <select
+          :if={@near_me}
+          name="radius"
+          class="rounded-lg border-zinc-300 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+        >
+          <option :for={r <- radii()} value={r} selected={@radius == r}>within {r} mi</option>
+        </select>
         <.legend />
       </form>
+
+      <div :if={@near_me} class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+        <span :if={@location_status == :locating} class="text-zinc-500">
+          <.icon name="hero-map-pin" class="h-4 w-4" /> Getting your location…
+        </span>
+        <span :if={match?({:error, _}, @location_status)} class="text-rose-700 dark:text-rose-300">
+          {elem(@location_status, 1)}.
+        </span>
+        <span :if={@location && @location_status == nil} class="text-zinc-600 dark:text-zinc-300">
+          <.icon name="hero-map-pin" class="h-4 w-4" />
+          {@visible_count} gauges within {@radius} mi of {@location.label}
+          <span class="text-zinc-400">(straight-line distance)</span>
+        </span>
+        <form phx-submit="set_place" class="inline-flex items-center gap-2">
+          <input
+            type="text"
+            name="place"
+            placeholder="Town or ZIP"
+            class="w-36 rounded-lg border-zinc-300 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+          />
+          <button class="rounded-lg border border-zinc-300 px-2 py-1 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">
+            Set
+          </button>
+        </form>
+        <button
+          :if={@place}
+          phx-click="use_my_location"
+          class="text-zinc-500 underline hover:text-zinc-700"
+        >
+          Use my location
+        </button>
+      </div>
 
       <div :if={@snapshot.reaches == []} class="py-20 text-center text-zinc-500">
         {if @snapshot.refreshing,
@@ -257,6 +417,9 @@ defmodule WwHubWeb.CalendarLive do
                         :if={reach.kind not in [nil, "fant"]}
                         class="ml-1 rounded bg-zinc-100 px-1 dark:bg-zinc-800"
                       >{reach.kind}</span>
+                      <span :if={@distances[reach.id]} class="ml-1 text-zinc-400">
+                        · {round(@distances[reach.id])} mi
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -266,6 +429,7 @@ defmodule WwHubWeb.CalendarLive do
                 flow={reach.days[date]}
                 weather={Conditions.weather_for(@snapshot, reach, date)}
                 forecast?={MapSet.member?(@forecast_dates, date)}
+                today?={date == hd(@snapshot.dates)}
               />
             </tr>
           </tbody>
@@ -273,7 +437,7 @@ defmodule WwHubWeb.CalendarLive do
       </div>
 
       <p :if={@hidden_count > 0} class="text-xs text-zinc-500">
-        {@hidden_count} gauges with no forecast available right now are hidden.
+        {@hidden_count} gauges with no current reading or forecast are hidden.
         Flow status (low / okay / high) is Dreamflows' general classification — check a guidebook for your craft and skill.
       </p>
     </div>
@@ -283,6 +447,7 @@ defmodule WwHubWeb.CalendarLive do
   attr :flow, :map, default: nil
   attr :weather, :map, default: nil
   attr :forecast?, :boolean, default: false
+  attr :today?, :boolean, default: false
 
   defp day_cell(assigns) do
     status = if assigns.flow, do: assigns.flow.status, else: :none
@@ -310,6 +475,21 @@ defmodule WwHubWeb.CalendarLive do
           @forecast? -> "?"
           true -> "—"
         end}
+      </div>
+      <div :if={@flow && @flow[:source] == :actual} class="text-[11px] leading-tight opacity-70">
+        {if @flow.estimate?, do: "est", else: "gauge"} {short_time(@flow.time)}
+      </div>
+      <div
+        :if={@flow && @flow[:source] == :actual && @flow.forecast && @flow.forecast.text != ""}
+        class="text-[11px] leading-tight opacity-60"
+      >
+        fantasy {@flow.forecast.text}
+      </div>
+      <div
+        :if={@today? && @flow && @flow[:source] == :forecast && @flow.text != ""}
+        class="text-[11px] leading-tight opacity-70"
+      >
+        forecast
       </div>
       <div :if={@weather} class="whitespace-nowrap text-xs">
         <span class="text-sm">{elem(@wx, 0)}</span>
@@ -350,7 +530,23 @@ defmodule WwHubWeb.CalendarLive do
   defp status_class(_), do: "text-zinc-400 dark:text-zinc-500"
 
   defp tooltip(flow, weather, wx) do
-    flow_part = if flow && flow.text != "", do: "#{flow.text} (#{flow.status})"
+    flow_part =
+      cond do
+        is_nil(flow) or flow.text == "" ->
+          nil
+
+        flow[:source] == :actual ->
+          kind = if flow.estimate?, do: "Estimated reading", else: "Gauge reading"
+
+          was =
+            if flow.forecast && flow.forecast.text != "",
+              do: " · forecast was #{flow.forecast.text}"
+
+          "#{kind} #{flow.text} at #{short_time(flow.time)} (#{flow.status})#{was}"
+
+        true ->
+          "Forecast #{flow.text} (#{flow.status})"
+      end
 
     wx_part =
       if weather,
@@ -358,6 +554,20 @@ defmodule WwHubWeb.CalendarLive do
           "#{elem(wx, 1)}, #{round(weather.high)}°/#{round(weather.low)}°F, #{weather.pop || 0}% chance of precip"
 
     [flow_part, wx_part] |> Enum.reject(&is_nil/1) |> Enum.join(" · ")
+  end
+
+  defp radii, do: @radii
+
+  # "15:30" -> "3:30p"
+  defp short_time(time) do
+    case String.split(time || "", ":") do
+      [h, m] ->
+        h = String.to_integer(h)
+        "#{rem(h + 11, 12) + 1}:#{m}#{if h < 12, do: "a", else: "p"}"
+
+      _ ->
+        time
+    end
   end
 
   defp iso(nil), do: nil

@@ -7,10 +7,16 @@ report with daily weather from [Open-Meteo](https://open-meteo.com) into a
 
 - **Flows:** Dreamflows' 4-day forecast for ~100 California/Nevada (and southern
   Oregon) reaches, colored by Dreamflows' own low / okay / high classification.
+- **Today = actual:** today's column shows the latest gauge reading from
+  Dreamflows' realtime report (with its time, and "est" for estimated flows),
+  with the fantasy forecast in small text underneath. Gauges without a realtime
+  reading (the Oregon reaches) show the forecast, labeled as such.
 - **Weather:** 10-day daily forecast at each gauge's coordinates. Days 5–10 are
   weather-only since flow forecasts stop at 4 days.
-- **Live:** `WwHub.Conditions` refreshes every 30 minutes and pushes updates to
-  every open browser over PubSub — no reloads.
+- **Live:** `WwHub.Conditions` refreshes gauges every 15 minutes (weather
+  hourly) and pushes updates to every open browser over PubSub — no reloads.
+- **Near me:** show only gauges within 25–150 miles (straight-line), nearest
+  first, using the browser's location or a typed town / ZIP.
 - **Favorites:** star runs to pin them to the top; stored in your browser.
 - Filter by region, search by name, or show only runs that are okay at some
   point in the forecast.
@@ -28,7 +34,8 @@ Then open <http://localhost:4000>. No database or API keys required.
 
 | Module | Role |
 | --- | --- |
-| `WwHub.Dreamflows` | Fetches and parses the Fantasy flows report |
+| `WwHub.Dreamflows` | Fetches and parses the Fantasy report and realtime CSV |
+| `WwHub.Geo` | Distance math and town / ZIP lookup |
 | `WwHub.Weather` | Batched Open-Meteo daily forecasts |
 | `WwHub.Conditions` | Refresh loop, ETS snapshot, PubSub broadcast |
 | `WwHubWeb.CalendarLive` | The calendar UI |

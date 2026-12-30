@@ -1,0 +1,13 @@
+Title: Dreamflows Realtime Report for California and Nevada.
+Generated: 2026-12-29 16:05 PDT.
+Data format: see http://www.dreamflows.com/csv.php for details.
+See http://www.dreamflows.com/realtime.php for disclaimer and other useful information.
+See http://www.dreamflows.com/csvConvert.php to load this data into Microsoft Excel etc.
+
+RiverId,RiverName,PlaceName,Date,Time,Confidence,Deviation,RiverFlow,FlowUnit,FlowSlope,RiverGage,GageUnit,WaterTemp,TempUnit,ColorCode
+164,"So. Smith","Near Hiouchi",2026-12-29,15:45,90,15,4536,cfs,63,,,,,FlowHi
+008,"Trinity","Below Lewiston Dam",2026-12-29,15:45,Gage,,310,cfs,,13.83,ft,44,F,FlowLo
+001,"Smith","At Jedediah Smith",2026-12-29,15:45,Gage,,10200,cfs,141,11.67,ft,,,FlowHi
+174,"No. Yuba","At Sierra City",2026-12-29,13:45,,,Low,,,,,,,FlowLo
+789,"Mark West Creek","At Michele Way",2026-12-29,15:15,,,,,,5.09,ft,,,FlowNa
+065,"So. Yuba","At Hwy 49 Bridge",2026-12-28,14:00,,,999,cfs,,4.54,ft,,,FlowOk

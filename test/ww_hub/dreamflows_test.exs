@@ -17,7 +17,10 @@ defmodule WwHub.DreamflowsTest do
     assert hiouchi.section == "California North Coast"
     assert hiouchi.kind == "fant"
     assert {hiouchi.lat, hiouchi.lon} == {41.79173, -124.0256}
-    assert hiouchi.days[~D[2026-12-30]] == %{status: :high, flow: 7500, text: "7,500"}
+
+    assert hiouchi.days[~D[2026-12-30]] ==
+             %{status: :high, flow: 7500, text: "7,500", source: :forecast}
+
     assert map_size(hiouchi.days) == 4
   end
 
@@ -25,7 +28,8 @@ defmodule WwHub.DreamflowsTest do
     assert reach(report, "Near Forks of Salmon").days[~D[2026-12-29]] == %{
              status: :low,
              flow: nil,
-             text: "Low"
+             text: "Low",
+             source: :forecast
            }
   end
 
@@ -43,5 +47,50 @@ defmodule WwHub.DreamflowsTest do
              "Oregon Rivers",
              "California North Coast"
            ]
+  end
+
+  test "dedupes gauges listed under more than one section", %{report: report} do
+    ids = Enum.map(report.reaches, & &1.id)
+    assert ids == Enum.uniq(ids)
+  end
+
+  describe "realtime" do
+    setup do
+      %{
+        realtime:
+          "test/fixtures/dreamflows_realtime.csv" |> File.read!() |> Dreamflows.parse_realtime()
+      }
+    end
+
+    test "parses the latest reading per gauge", %{realtime: realtime} do
+      assert realtime.date == ~D[2026-12-29]
+
+      assert %{flow: 310, text: "310", time: "15:45", status: :low, estimate?: false} =
+               realtime.readings["008"]
+
+      assert %{flow: 10200, text: "10,200"} = realtime.readings["001"]
+      assert realtime.readings["164"].estimate?
+      assert %{flow: nil, text: "Low", status: :low} = realtime.readings["174"]
+      assert %{flow: nil, text: "5.09 ft", status: :unknown} = realtime.readings["789"]
+    end
+
+    test "drops readings from before the report date", %{realtime: realtime} do
+      refute Map.has_key?(realtime.readings, "065")
+    end
+
+    test "merge_actuals replaces today's forecast and keeps it for reference",
+         %{report: report, realtime: realtime} do
+      merged = Dreamflows.merge_actuals(report.reaches, realtime)
+      hiouchi = Enum.find(merged, &(&1.id == "164"))
+
+      assert %{source: :actual, text: "4,536", time: "15:45", estimate?: true} =
+               hiouchi.days[~D[2026-12-29]]
+
+      assert hiouchi.days[~D[2026-12-29]].forecast.text == "5,500"
+      # Future days are untouched.
+      assert hiouchi.days[~D[2026-12-30]].source == :forecast
+      # Gauges without a reading keep their forecast for today.
+      assert Enum.find(merged, &(&1.id == "210")).days[~D[2026-12-29]].source == :forecast
+    end
   end
 end
