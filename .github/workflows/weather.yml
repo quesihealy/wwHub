@@ -1,0 +1,36 @@
+# Saves the day's weather to weather.json on the `weather-data` branch, which the
+# app reads. That branch holds a single, replaced commit, and Render only deploys
+# `main`, so these updates don't trigger a deploy.
+name: Daily weather
+
+on:
+  schedule:
+    # 12:17 UTC = 4:17 am PST / 5:17 am PDT
+    - cron: "17 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: weather
+
+jobs:
+  weather:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch forecasts
+        run: |
+          mkdir "$RUNNER_TEMP/out"
+          python3 scripts/fetch_weather.py "$RUNNER_TEMP/out/weather.json"
+      - name: Publish to the weather-data branch
+        run: |
+          cp "$RUNNER_TEMP/out/weather.json" .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan weather-data
+          git rm -rq --cached .
+          git add -f weather.json
+          git commit -qm "Weather for $(date -u +%F)"
+          git push --force origin weather-data
