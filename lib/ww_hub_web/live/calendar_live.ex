@@ -211,11 +211,15 @@ defmodule WwHubWeb.CalendarLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="calendar" phx-hook="Prefs" class="mx-auto max-w-screen-2xl space-y-4">
-      <header class="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 class="text-2xl font-semibold tracking-tight">Flow Calendar</h1>
-          <p class="text-sm text-zinc-500 dark:text-zinc-400">
+    <div
+      id="calendar"
+      phx-hook="Prefs"
+      class="mx-auto flex h-dvh max-w-screen-2xl flex-col gap-3 py-3 sm:gap-4 sm:py-5"
+    >
+      <header class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <h1 class="text-xl font-semibold tracking-tight sm:text-2xl">Flow Calendar</h1>
+          <p class="text-xs text-zinc-500 sm:text-sm dark:text-zinc-400">
             <a
               href="https://www.dreamflows.com/flows.php?page=fant&zone=canv&form=norm"
               class="underline hover:text-zinc-700"
@@ -231,16 +235,21 @@ defmodule WwHubWeb.CalendarLive do
             <time id="flows-updated" phx-hook="LocalTime" data-ts={iso(@snapshot.flows_updated_at)}>
               —
             </time>
-            · today is the latest gauge reading · auto-refreshes every 15 min
+            <span class="hidden sm:inline">
+              · today is the latest gauge reading · auto-refreshes every 15 min
+            </span>
           </p>
         </div>
         <button
           phx-click="refresh"
           disabled={@snapshot.refreshing}
-          class="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+          aria-label="Refresh"
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-300 p-2 text-sm font-medium hover:bg-zinc-100 disabled:opacity-50 sm:px-3 sm:py-1.5 dark:border-zinc-700 dark:hover:bg-zinc-800"
         >
           <.icon name="hero-arrow-path" class={["h-4 w-4", @snapshot.refreshing && "animate-spin"]} />
-          {if @snapshot.refreshing, do: "Refreshing…", else: "Refresh"}
+          <span class="hidden sm:inline">
+            {if @snapshot.refreshing, do: "Refreshing…", else: "Refresh"}
+          </span>
         </button>
       </header>
 
@@ -251,60 +260,66 @@ defmodule WwHubWeb.CalendarLive do
         {error} — showing the last good data, retrying in a few minutes.
       </div>
 
-      <form phx-change="filter" phx-submit="filter" class="flex flex-wrap items-center gap-3 text-sm">
-        <select
-          name="section"
-          class="rounded-lg border-zinc-300 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-        >
-          <option value="all" selected={@section == "all"}>All regions</option>
-          <option :for={s <- @sections} value={s} selected={@section == s}>{s}</option>
-        </select>
+      <form
+        phx-change="filter"
+        phx-submit="filter"
+        class="flex flex-wrap items-center gap-2 text-sm sm:gap-3"
+      >
         <input
           type="search"
           name="query"
           value={@query}
           placeholder="Search rivers…"
           phx-debounce="200"
-          class="w-48 rounded-lg border-zinc-300 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+          class="rounded-lg border-zinc-300 py-1.5 text-base sm:text-sm dark:border-zinc-700 dark:bg-zinc-900 min-w-0 flex-1 sm:w-48 sm:flex-none"
         />
-        <label class="inline-flex items-center gap-1.5">
+        <select
+          name="section"
+          class="rounded-lg border-zinc-300 py-1.5 text-base sm:text-sm dark:border-zinc-700 dark:bg-zinc-900 w-36 sm:w-auto"
+        >
+          <option value="all" selected={@section == "all"}>All regions</option>
+          <option :for={s <- @sections} value={s} selected={@section == s}>{s}</option>
+        </select>
+        <%!-- On phones, search + region share a row and the toggles start a new one. --%>
+        <div class="basis-full sm:hidden"></div>
+        <label class="inline-flex cursor-pointer select-none items-center gap-1 rounded-full border border-zinc-300 px-2.5 py-1 has-[:checked]:border-sky-600 has-[:checked]:bg-sky-600 has-[:checked]:text-white dark:border-zinc-700">
           <input
             type="checkbox"
             name="favorites_only"
             value="true"
             checked={@favorites_only}
-            class="rounded border-zinc-300"
-          /> Favorites only
+            class="sr-only"
+          />
+          <.icon name="hero-star-mini" class="h-4 w-4" /> Favorites
         </label>
-        <label class="inline-flex items-center gap-1.5">
+        <label
+          class="inline-flex cursor-pointer select-none items-center gap-1 rounded-full border border-zinc-300 px-2.5 py-1 has-[:checked]:border-sky-600 has-[:checked]:bg-sky-600 has-[:checked]:text-white dark:border-zinc-700"
+          title="Okay at some point in the flow forecast"
+        >
           <input
             type="checkbox"
             name="runnable_only"
             value="true"
             checked={@runnable_only}
-            class="rounded border-zinc-300"
-          /> Runnable in forecast
+            class="sr-only"
+          />
+          <.icon name="hero-check-circle-mini" class="h-4 w-4" /> Runnable
         </label>
-        <label class="inline-flex items-center gap-1.5">
-          <input
-            type="checkbox"
-            name="near_me"
-            value="true"
-            checked={@near_me}
-            class="rounded border-zinc-300"
-          /> Near me
+        <label class="inline-flex cursor-pointer select-none items-center gap-1 rounded-full border border-zinc-300 px-2.5 py-1 has-[:checked]:border-sky-600 has-[:checked]:bg-sky-600 has-[:checked]:text-white dark:border-zinc-700">
+          <input type="checkbox" name="near_me" value="true" checked={@near_me} class="sr-only" />
+          <.icon name="hero-map-pin-mini" class="h-4 w-4" /> Near me
         </label>
         <select
           :if={@near_me}
           name="radius"
-          class="rounded-lg border-zinc-300 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+          class="rounded-lg border-zinc-300 py-1.5 text-base sm:text-sm dark:border-zinc-700 dark:bg-zinc-900"
         >
           <option :for={r <- radii()} value={r} selected={@radius == r}>within {r} mi</option>
         </select>
-        <.legend />
+        <.legend class="ml-auto hidden sm:flex" />
       </form>
 
-      <div :if={@near_me} class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+      <div :if={@near_me} class="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs sm:text-sm">
         <span :if={@location_status == :locating} class="text-zinc-500">
           <.icon name="hero-map-pin" class="h-4 w-4" /> Getting your location…
         </span>
@@ -321,7 +336,7 @@ defmodule WwHubWeb.CalendarLive do
             type="text"
             name="place"
             placeholder="Town or ZIP"
-            class="w-36 rounded-lg border-zinc-300 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+            class="rounded-lg border-zinc-300 py-1.5 text-base sm:text-sm dark:border-zinc-700 dark:bg-zinc-900 w-32 py-1 sm:w-36"
           />
           <button class="rounded-lg border border-zinc-300 px-2 py-1 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">
             Set
@@ -336,7 +351,7 @@ defmodule WwHubWeb.CalendarLive do
         </button>
       </div>
 
-      <div :if={@snapshot.reaches == []} class="py-20 text-center text-zinc-500">
+      <div :if={@snapshot.reaches == []} class="flex-1 py-20 text-center text-zinc-500">
         {if @snapshot.refreshing,
           do: "Loading flows and weather…",
           else: "No forecast data available."}
@@ -344,26 +359,28 @@ defmodule WwHubWeb.CalendarLive do
 
       <div
         :if={@snapshot.reaches != []}
-        class="overflow-x-auto rounded-lg border border-zinc-200 dark:border-zinc-800"
+        class="-mx-3 min-h-0 flex-1 overflow-auto border-y border-zinc-200 sm:mx-0 sm:rounded-lg sm:border dark:border-zinc-800"
       >
         <table class="w-full border-collapse text-sm">
-          <thead class="bg-zinc-50 dark:bg-zinc-900">
+          <thead>
             <tr>
-              <th class="sticky left-0 z-10 min-w-[13rem] bg-zinc-50 px-3 py-2 text-left font-medium dark:bg-zinc-900">
+              <th class="sticky left-0 top-0 z-30 w-[8.5rem] min-w-[8.5rem] max-w-[8.5rem] bg-zinc-50 px-2 py-1.5 text-left text-xs font-medium sm:w-auto sm:min-w-[13rem] sm:max-w-none sm:px-3 sm:py-2 sm:text-sm dark:bg-zinc-900">
                 {@visible_count} runs
               </th>
               <th
                 :for={date <- @snapshot.dates}
                 class={[
-                  "min-w-[5.75rem] px-2 py-2 text-center font-medium",
+                  "sticky top-0 z-20 min-w-[4.5rem] bg-zinc-50 px-1 py-1.5 text-center text-xs font-medium sm:min-w-[5.75rem] sm:px-2 sm:py-2 sm:text-sm dark:bg-zinc-900",
                   !MapSet.member?(@forecast_dates, date) && "text-zinc-400",
                   date == hd(@snapshot.dates) && "text-sky-700 dark:text-sky-400"
                 ]}
               >
                 <div>{Calendar.strftime(date, "%a")}</div>
-                <div class="text-xs font-normal">{Calendar.strftime(date, "%b %-d")}</div>
+                <div class="text-[11px] font-normal sm:text-xs">
+                  {Calendar.strftime(date, "%b %-d")}
+                </div>
                 <div class={[
-                  "mt-1 text-xs font-normal",
+                  "mt-0.5 whitespace-nowrap text-[11px] font-normal sm:mt-1 sm:text-xs",
                   @open_counts[date] > 0 && "text-emerald-700 dark:text-emerald-400"
                 ]}>
                   {if MapSet.member?(@forecast_dates, date),
@@ -377,14 +394,15 @@ defmodule WwHubWeb.CalendarLive do
             <tr>
               <th
                 colspan={length(@snapshot.dates) + 1}
-                class="sticky left-0 bg-white px-3 pb-1 pt-4 text-left text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:bg-zinc-950"
+                class="bg-white pb-1 pt-3 text-left text-[11px] font-semibold uppercase tracking-wide text-zinc-500 sm:pt-4 sm:text-xs dark:bg-zinc-950"
               >
-                {name}
+                <%!-- The th spans the whole table, so stick its label instead. --%>
+                <div class="sticky left-0 w-max px-2 sm:px-3">{name}</div>
               </th>
             </tr>
             <tr :for={reach <- reaches} class="border-t border-zinc-100 dark:border-zinc-800">
-              <td class="sticky left-0 z-10 bg-white px-3 py-1.5 dark:bg-zinc-950">
-                <div class="flex items-start gap-2">
+              <td class="sticky left-0 z-10 w-[8.5rem] min-w-[8.5rem] max-w-[8.5rem] bg-white px-2 py-1.5 sm:w-auto sm:min-w-[13rem] sm:max-w-none sm:px-3 dark:bg-zinc-950">
+                <div class="flex items-start gap-1.5 sm:gap-2">
                   <button
                     phx-click="toggle_favorite"
                     phx-value-id={reach.id}
@@ -393,7 +411,7 @@ defmodule WwHubWeb.CalendarLive do
                         do: "Remove favorite",
                         else: "Add favorite"
                     }
-                    class="mt-0.5 text-zinc-300 hover:text-amber-500"
+                    class="mt-0.5 shrink-0 text-zinc-300 hover:text-amber-500"
                   >
                     <.icon
                       name={
@@ -404,22 +422,27 @@ defmodule WwHubWeb.CalendarLive do
                       class={["h-4 w-4", MapSet.member?(@favorites, reach.id) && "text-amber-500"]}
                     />
                   </button>
-                  <div class="min-w-0">
-                    <a
-                      href={"https://www.dreamflows.com/graphs/fut.#{reach.id}.php"}
-                      target="_blank"
-                      class="font-medium hover:underline"
-                    >
-                      {reach.river}
-                    </a>
-                    <div class="truncate text-xs text-zinc-500" title={reach.note}>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-baseline gap-1">
+                      <a
+                        href={"https://www.dreamflows.com/graphs/fut.#{reach.id}.php"}
+                        target="_blank"
+                        class="truncate text-[13px] font-medium hover:underline sm:text-sm"
+                      >
+                        {reach.river}
+                      </a>
+                      <span
+                        :if={@distances[reach.id]}
+                        class="shrink-0 whitespace-nowrap text-[11px] text-zinc-400"
+                      >
+                        {round(@distances[reach.id])} mi
+                      </span>
+                    </div>
+                    <div class="truncate text-[11px] text-zinc-500 sm:text-xs" title={reach.note}>
                       {reach.place}<span
                         :if={reach.kind not in [nil, "fant"]}
                         class="ml-1 rounded bg-zinc-100 px-1 dark:bg-zinc-800"
                       >{reach.kind}</span>
-                      <span :if={@distances[reach.id]} class="ml-1 text-zinc-400">
-                        · {round(@distances[reach.id])} mi
-                      </span>
                     </div>
                   </div>
                 </div>
@@ -434,12 +457,17 @@ defmodule WwHubWeb.CalendarLive do
             </tr>
           </tbody>
         </table>
-      </div>
 
-      <p :if={@hidden_count > 0} class="text-xs text-zinc-500">
-        {@hidden_count} gauges with no current reading or forecast are hidden.
-        Flow status (low / okay / high) is Dreamflows' general classification — check a guidebook for your craft and skill.
-      </p>
+        <div class="space-y-2 px-3 py-3 text-xs text-zinc-500">
+          <.legend class="sm:hidden" />
+          <p>
+            <span :if={@hidden_count > 0}>
+              {@hidden_count} gauges with no current reading or forecast are hidden.
+            </span>
+            Flow status (low / okay / high) is Dreamflows' general classification — check a guidebook for your craft and skill.
+          </p>
+        </div>
+      </div>
     </div>
     """
   end
@@ -468,7 +496,7 @@ defmodule WwHubWeb.CalendarLive do
     <td
       class={
         [
-          "border-l border-zinc-100 px-2 py-1.5 text-center align-top dark:border-zinc-800",
+          "border-l border-zinc-100 px-1 py-1 text-center align-top sm:px-2 sm:py-1.5 dark:border-zinc-800",
           # A 1px height lets the inner h-full stretch to the row's height.
           @split? && "h-px",
           status_class(@status)
@@ -478,37 +506,40 @@ defmodule WwHubWeb.CalendarLive do
     >
       <div class={@split? && "flex h-full flex-col justify-between gap-1"}>
         <div>
-          <div class="font-semibold tabular-nums">
+          <div class="text-[13px] font-semibold tabular-nums sm:text-sm">
             {cond do
               @flow && @flow.text != "" -> @flow.text
               @forecast? -> "?"
               true -> "—"
             end}
           </div>
-          <div :if={@flow && @flow[:source] == :actual} class="text-[11px] leading-tight opacity-70">
+          <div
+            :if={@flow && @flow[:source] == :actual}
+            class="whitespace-nowrap text-[10px] leading-tight opacity-70 sm:text-[11px]"
+          >
             {if @flow.estimate?, do: "est", else: "gauge"} {short_time(@flow.time)}
           </div>
           <div
             :if={@flow && @flow[:source] == :actual && @flow.forecast && @flow.forecast.text != ""}
-            class="text-[11px] leading-tight opacity-60"
+            class="whitespace-nowrap text-[10px] leading-tight opacity-60 sm:text-[11px]"
           >
             fantasy {@flow.forecast.text}
           </div>
           <div
             :if={@today? && @flow && @flow[:source] == :forecast && @flow.text != ""}
-            class="text-[11px] leading-tight opacity-70"
+            class="text-[10px] leading-tight opacity-70 sm:text-[11px]"
           >
             forecast
           </div>
         </div>
         <div :if={@weather}>
-          <div class="whitespace-nowrap text-xs">
-            <span class="text-sm">{elem(@wx, 0)}</span>
+          <div class="whitespace-nowrap text-[11px] sm:text-xs">
+            <span class="text-xs sm:text-sm">{elem(@wx, 0)}</span>
             <span class="opacity-80">{round(@weather.high)}°/{round(@weather.low)}°</span>
           </div>
           <div
             :if={@weather && is_number(@weather.precip) && @weather.precip >= 0.05}
-            class="text-xs text-sky-700 dark:text-sky-400"
+            class="text-[11px] text-sky-700 sm:text-xs dark:text-sky-400"
           >
             {:erlang.float_to_binary(@weather.precip / 1, decimals: 1)}″
           </div>
@@ -518,9 +549,11 @@ defmodule WwHubWeb.CalendarLive do
     """
   end
 
+  attr :class, :any, default: nil
+
   defp legend(assigns) do
     ~H"""
-    <div class="ml-auto flex items-center gap-2 text-xs">
+    <div class={["flex items-center gap-2 text-xs", @class]}>
       <span class={["rounded px-1.5 py-0.5", status_class(:ok)]}>okay</span>
       <span class={["rounded px-1.5 py-0.5", status_class(:low)]}>low</span>
       <span class={["rounded px-1.5 py-0.5", status_class(:high)]}>high</span>

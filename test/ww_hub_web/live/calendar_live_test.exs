@@ -134,7 +134,7 @@ defmodule WwHubWeb.CalendarLiveTest do
     html = render_hook(view, "location", %{"lat" => 38.58, "lon" => -121.49})
     assert html =~ "Within 50 mi of your location"
     assert html =~ "Chili Bar"
-    assert html =~ ~r/· \d+ mi/
+    assert html =~ ~r/>\s*\d+ mi\s*</
     refute html =~ "Kernville"
 
     html = view |> element("form[phx-change=filter]") |> render_change(%{"radius" => "150"})
