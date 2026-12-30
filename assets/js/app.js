@@ -53,7 +53,9 @@ Hooks.Prefs = {
     navigator.geolocation.getCurrentPosition(
       ({coords}) => this.pushEvent("location", {lat: coords.latitude, lon: coords.longitude}),
       (err) => this.pushEvent("location_error", {
-        message: err.code === err.PERMISSION_DENIED ? "Location access was blocked" : "Couldn't get your location"
+        message: err.code === err.PERMISSION_DENIED
+          ? "Location access was blocked. Enter a town or ZIP instead"
+          : "Your device couldn't determine its location. Check that Location Services and Wi-Fi are on, or enter a town or ZIP"
       }),
       {maximumAge: 10 * 60 * 1000, timeout: 15000}
     )

@@ -353,11 +353,11 @@ defmodule WwHubWeb.CalendarLive do
           </button>
         </form>
         <button
-          :if={@place}
+          :if={@place || match?({:error, _}, @location_status)}
           phx-click="use_my_location"
           class="text-zinc-500 underline hover:text-zinc-700"
         >
-          Use my location
+          {if @place, do: "Use my location", else: "Try again"}
         </button>
       </div>
 

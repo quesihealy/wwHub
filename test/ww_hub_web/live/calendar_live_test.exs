@@ -166,6 +166,7 @@ defmodule WwHubWeb.CalendarLiveTest do
     html = render_hook(view, "location_error", %{"message" => "Location access was blocked"})
 
     assert html =~ "Location access was blocked"
+    assert html =~ "Try again"
     assert html =~ "Town or ZIP"
   end
 

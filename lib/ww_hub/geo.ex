@@ -29,7 +29,11 @@ defmodule WwHub.Geo do
   def geocode(query) do
     params = [name: String.trim(query), count: 1, countryCode: "US", language: "en"]
 
-    case Req.get(@geocode_url, params: params, retry: :transient) do
+    case Req.get(@geocode_url,
+           params: params,
+           retry: :transient,
+           retry_delay: &WwHub.retry_delay/1
+         ) do
       {:ok, %{status: 200, body: %{"results" => [place | _]}}} ->
         {:ok,
          %{
