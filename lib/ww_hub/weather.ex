@@ -41,7 +41,7 @@ defmodule WwHub.Weather do
       forecast_days: @days
     ]
 
-    case Req.get(@url, params: params, retry: :transient) do
+    case Req.get(@url, params: params, retry: :transient, retry_delay: &WwHub.retry_delay/1) do
       {:ok, %{status: 200, body: body}} ->
         # A single location comes back as a map rather than a list.
         forecasts = if is_map(body), do: [body], else: body
@@ -52,12 +52,16 @@ defmodule WwHub.Weather do
          |> Map.new(fn {coord, f} -> {coord, parse_daily(f["daily"])} end)}
 
       {:ok, %{status: status, body: body}} ->
-        {:error, "Open-Meteo returned HTTP #{status}: #{inspect(body["reason"] || body)}"}
+        {:error, "Open-Meteo returned HTTP #{status}: #{error_reason(body)}"}
 
       {:error, exception} ->
         {:error, Exception.message(exception)}
     end
   end
+
+  # Errors from a proxy in front of the API may not be JSON.
+  defp error_reason(%{"reason" => reason}), do: reason
+  defp error_reason(body), do: inspect(body, printable_limit: 200)
 
   defp parse_daily(daily) do
     daily["time"]

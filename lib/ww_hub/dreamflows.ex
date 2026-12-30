@@ -48,7 +48,7 @@ defmodule WwHub.Dreamflows do
   def fetch_realtime, do: get(@realtime_url, &parse_realtime/1)
 
   defp get(url, parse) do
-    case Req.get(url, headers: @headers, retry: :transient) do
+    case Req.get(url, headers: @headers, retry: :transient, retry_delay: &WwHub.retry_delay/1) do
       {:ok, %{status: 200, body: body}} -> {:ok, parse.(body)}
       {:ok, %{status: status}} -> {:error, "Dreamflows returned HTTP #{status}"}
       {:error, exception} -> {:error, Exception.message(exception)}

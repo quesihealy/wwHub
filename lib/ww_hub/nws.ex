@@ -43,7 +43,11 @@ defmodule WwHub.Nws do
   end
 
   defp fetch_one(id) do
-    case Req.get("#{@url}/#{id}/stageflow", headers: @headers, retry: :transient) do
+    case Req.get("#{@url}/#{id}/stageflow",
+           headers: @headers,
+           retry: :transient,
+           retry_delay: &WwHub.retry_delay/1
+         ) do
       {:ok, %{status: 200, body: body}} -> {:ok, daily_ranges(body)}
       {:ok, %{status: status}} -> {:error, "HTTP #{status}"}
       {:error, exception} -> {:error, Exception.message(exception)}
