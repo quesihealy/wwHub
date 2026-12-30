@@ -52,10 +52,13 @@ craft and skill level before choosing a run.
 
 The repo includes a `Dockerfile` and a `render.yaml` Blueprint.
 
-1. Sign in to [Render](https://render.com) with GitHub.
+1. Sign in to [Render](https://render.com) and connect GitHub (install the
+   Render GitHub app on this repo).
 2. **New → Blueprint**, pick this repo, and apply. Render builds the Docker
    image, generates `SECRET_KEY_BASE`, and serves the app at
    `https://<name>.onrender.com`. Pushes to `main` redeploy automatically.
+
+Live at <https://ww-hub.onrender.com>.
 
 Free instances sleep after 15 minutes without traffic (an open tab keeps it
 awake) and take about a minute to wake; data is fetched fresh on boot.
