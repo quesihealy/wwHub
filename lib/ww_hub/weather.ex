@@ -1,67 +1,46 @@
 defmodule WwHub.Weather do
   @moduledoc """
-  Daily weather forecasts from Open-Meteo (free, no API key).
+  Daily weather forecasts from Open-Meteo, one per gauge.
 
-  Locations are batched into a single request per chunk; Open-Meteo returns a
-  list of forecasts in the same order as the coordinates requested.
+  A GitHub Action (`.github/workflows/weather.yml`) fetches them once a day and
+  saves them to the repo's `weather-data` branch. Reading that file, rather than
+  calling Open-Meteo from the server, means restarts cost no API calls and the
+  last good forecast survives when Open-Meteo is unavailable.
   """
 
-  @url "https://api.open-meteo.com/v1/forecast"
-  @days 10
-  # Keeps the query string comfortably short.
-  @chunk 50
+  @url "https://raw.githubusercontent.com/quesihealy/wwHub/weather-data/weather.json"
 
   @doc """
-  Fetches forecasts for a list of `{lat, lon}` tuples.
+  Fetches the saved forecasts.
 
-  Returns `{:ok, %{{lat, lon} => %{Date => day}}}` where each day has
-  `:code`, `:high`, `:low`, `:precip` (inches) and `:pop` (% chance).
+  Returns `{:ok, %{generated_at: DateTime, forecasts: %{{lat, lon} => %{Date => day}}}}`
+  where each day has `:code`, `:high`, `:low`, `:precip` (inches) and `:pop` (% chance).
   """
-  def fetch(coords) do
-    coords
-    |> Enum.uniq()
-    |> Enum.chunk_every(@chunk)
-    |> Enum.reduce_while({:ok, %{}}, fn chunk, {:ok, acc} ->
-      case fetch_chunk(chunk) do
-        {:ok, forecasts} -> {:cont, {:ok, Map.merge(acc, forecasts)}}
-        error -> {:halt, error}
-      end
-    end)
-  end
-
-  defp fetch_chunk(coords) do
-    params = [
-      latitude: Enum.map_join(coords, ",", &elem(&1, 0)),
-      longitude: Enum.map_join(coords, ",", &elem(&1, 1)),
-      daily:
-        "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max",
-      temperature_unit: "fahrenheit",
-      precipitation_unit: "inch",
-      timezone: "America/Los_Angeles",
-      forecast_days: @days
-    ]
-
-    case Req.get(@url, params: params, retry: :transient, retry_delay: &WwHub.retry_delay/1) do
-      {:ok, %{status: 200, body: body}} ->
-        # A single location comes back as a map rather than a list.
-        forecasts = if is_map(body), do: [body], else: body
-
-        {:ok,
-         coords
-         |> Enum.zip(forecasts)
-         |> Map.new(fn {coord, f} -> {coord, parse_daily(f["daily"])} end)}
-
-      {:ok, %{status: status, body: body}} ->
-        {:error, "Open-Meteo returned HTTP #{status}: #{error_reason(body)}"}
-
-      {:error, exception} ->
-        {:error, Exception.message(exception)}
+  def fetch do
+    case Req.get(@url, retry: :transient, retry_delay: &WwHub.retry_delay/1, decode_body: false) do
+      {:ok, %{status: 200, body: body}} -> parse(body)
+      {:ok, %{status: status}} -> {:error, "saved forecast returned HTTP #{status}"}
+      {:error, exception} -> {:error, Exception.message(exception)}
     end
   end
 
-  # Errors from a proxy in front of the API may not be JSON.
-  defp error_reason(%{"reason" => reason}), do: reason
-  defp error_reason(body), do: inspect(body, printable_limit: 200)
+  @doc "Parses the saved forecast file."
+  def parse(json) do
+    with {:ok, %{"generated_at" => at, "locations" => locations}} <- Jason.decode(json),
+         {:ok, generated_at, _} <- DateTime.from_iso8601(at) do
+      forecasts =
+        Map.new(locations, fn %{"lat" => lat, "lon" => lon, "daily" => daily} ->
+          {coord_key(lat, lon), parse_daily(daily)}
+        end)
+
+      {:ok, %{generated_at: generated_at, forecasts: forecasts}}
+    else
+      _ -> {:error, "saved forecast file is not valid"}
+    end
+  end
+
+  @doc "Key for a location's forecast, rounded to ~1km."
+  def coord_key(lat, lon), do: {Float.round(lat / 1, 2), Float.round(lon / 1, 2)}
 
   defp parse_daily(daily) do
     daily["time"]

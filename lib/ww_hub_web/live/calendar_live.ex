@@ -232,7 +232,16 @@ defmodule WwHubWeb.CalendarLive do
             <a href="https://open-meteo.com/" class="underline hover:text-zinc-700" target="_blank">
               Open-Meteo
             </a>
-            weather · gauges updated
+            weather<span :if={@snapshot.weather_updated_at}>
+              from
+              <time
+                id="weather-updated"
+                phx-hook="LocalTime"
+                data-ts={iso(@snapshot.weather_updated_at)}
+              >
+                —
+              </time>
+            </span> · gauges updated
             <time id="flows-updated" phx-hook="LocalTime" data-ts={iso(@snapshot.flows_updated_at)}>
               —
             </time>

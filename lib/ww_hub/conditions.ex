@@ -14,9 +14,8 @@ defmodule WwHub.Conditions do
 
   @topic "conditions"
   @table __MODULE__
-  # Gauge readings change through the day; weather forecasts don't need to.
   @refresh_every :timer.minutes(15)
-  @weather_every :timer.minutes(60)
+  @nws_every :timer.minutes(60)
   @retry_after :timer.minutes(5)
   # Ignore manual refreshes this soon after the last one, to stay polite to Dreamflows.
   @min_manual_gap :timer.minutes(2)
@@ -39,7 +38,7 @@ defmodule WwHub.Conditions do
 
   @doc "Weather for a reach on a date, if any."
   def weather_for(snapshot, %{lat: lat, lon: lon}, date) when is_number(lat) and is_number(lon) do
-    get_in(snapshot.weather, [coord_key(lat, lon), date])
+    get_in(snapshot.weather, [Weather.coord_key(lat, lon), date])
   end
 
   def weather_for(_snapshot, _reach, _date), do: nil
@@ -49,9 +48,6 @@ defmodule WwHub.Conditions do
     do: get_in(snapshot.nws, [id, date])
 
   def nws_for(_snapshot, _reach, _date), do: nil
-
-  # Round to ~1km so nearby gauges share one forecast.
-  defp coord_key(lat, lon), do: {Float.round(lat, 2), Float.round(lon, 2)}
 
   ## Server
 
@@ -91,7 +87,7 @@ defmodule WwHub.Conditions do
       |> refresh_flows()
       |> refresh_weather()
       |> refresh_nws()
-      |> Map.put(:refreshing, false)
+      |> Map.merge(%{dates: calendar_dates(), refreshing: false})
 
     :ets.insert(@table, {:snapshot, snapshot})
     broadcast(snapshot)
@@ -156,13 +152,19 @@ defmodule WwHub.Conditions do
     end
   end
 
-  defp refresh_weather(%{reaches: []} = snapshot), do: snapshot
-
+  # The saved forecast is one small file, so just reread it on every refresh.
   defp refresh_weather(snapshot) do
-    if weather_stale?(snapshot), do: fetch_weather(snapshot), else: snapshot
-  end
+    case log_fetch("weather", &Weather.fetch/0) do
+      {:ok, %{generated_at: at, forecasts: weather}} ->
+        if DateTime.diff(DateTime.utc_now(), at, :hour) > 36,
+          do: Logger.warning("Saved weather is from #{at}; is the Daily weather action failing?")
 
-  defp weather_stale?(%{weather_updated_at: at}), do: stale?(at)
+        %{snapshot | weather: weather, weather_updated_at: at}
+
+      {:error, reason} ->
+        %{snapshot | errors: snapshot.errors ++ ["Weather: #{reason}"]}
+    end
+  end
 
   # NWS forecasts are only reissued a few times a day, so refresh hourly too.
   defp refresh_nws(%{reaches: []} = snapshot), do: snapshot
@@ -186,47 +188,12 @@ defmodule WwHub.Conditions do
   defp stale?(nil), do: true
 
   defp stale?(at),
-    do: DateTime.diff(DateTime.utc_now(), at, :millisecond) >= @weather_every - :timer.minutes(1)
+    do: DateTime.diff(DateTime.utc_now(), at, :millisecond) >= @nws_every - :timer.minutes(1)
 
-  defp fetch_weather(snapshot) do
-    coords =
-      for %{lat: lat, lon: lon} <- snapshot.reaches, is_number(lat), is_number(lon), uniq: true do
-        coord_key(lat, lon)
-      end
-
-    case log_fetch("weather (#{length(coords)} points)", fn -> Weather.fetch(coords) end) do
-      {:ok, weather} ->
-        %{
-          snapshot
-          | weather: weather,
-            dates: calendar_dates(weather, snapshot),
-            weather_updated_at: DateTime.utc_now()
-        }
-
-      {:error, reason} ->
-        %{
-          snapshot
-          | dates: calendar_dates(snapshot.weather, snapshot),
-            errors: snapshot.errors ++ ["Weather: #{reason}"]
-        }
-    end
-  end
-
-  # Open-Meteo's dates are already in Pacific time, so use them for "today".
-  # Fall back to the flow report's dates if weather isn't available.
-  defp calendar_dates(weather, snapshot) do
-    first =
-      case Enum.at(Map.values(weather), 0) do
-        days when is_map(days) and map_size(days) > 0 ->
-          days |> Map.keys() |> Enum.min(Date)
-
-        _ ->
-          snapshot.reaches
-          |> Enum.flat_map(&Map.keys(&1.days))
-          |> Enum.min(Date, fn -> Date.utc_today() end)
-      end
-
-    Enum.map(0..(@calendar_days - 1), &Date.add(first, &1))
+  # Gauges, NWS days and saved forecasts all use Pacific dates.
+  defp calendar_dates do
+    today = "America/Los_Angeles" |> DateTime.now!() |> DateTime.to_date()
+    Enum.map(0..(@calendar_days - 1), &Date.add(today, &1))
   end
 
   defp broadcast(snapshot),

@@ -15,9 +15,10 @@ report with daily weather from [Open-Meteo](https://open-meteo.com) into a
   Center point (~75 reaches), each forecast day also shows the NWS forecast's
   daily low–high in small text — including days past Dreamflows' 4-day window
   (up to ~5 days in California, ~7 in Oregon).
-- **Weather:** 10-day daily forecast at each gauge's coordinates. Days 5–10 are
+- **Weather:** 10-day daily forecast at each gauge's coordinates, saved once a
+  day by a GitHub Action. Days 5–10 are
   weather-only since flow forecasts stop at 4 days.
-- **Live:** `WwHub.Conditions` refreshes gauges every 15 minutes (weather
+- **Live:** `WwHub.Conditions` refreshes gauges every 15 minutes (NWS
   hourly) and pushes updates to every open browser over PubSub — no reloads.
 - **Near me:** show only gauges within 25–150 miles (straight-line), nearest
   first, using the browser's location or a typed town / ZIP.
@@ -41,12 +42,20 @@ Then open <http://localhost:4000>. No database or API keys required.
 | `WwHub.Dreamflows` | Fetches and parses the Fantasy report and realtime CSV |
 | `WwHub.Nws` | NWS forecast series → daily low–high (Pacific days) |
 | `WwHub.Geo` | Distance math and town / ZIP lookup |
-| `WwHub.Weather` | Batched Open-Meteo daily forecasts |
+| `WwHub.Weather` | Reads the saved Open-Meteo daily forecasts |
 | `WwHub.Conditions` | Refresh loop, ETS snapshot, PubSub broadcast |
 | `WwHubWeb.CalendarLive` | The calendar UI |
 
 Flow status is Dreamflows' general classification; check a guidebook for your
 craft and skill level before choosing a run.
+
+## Weather data
+
+`.github/workflows/weather.yml` runs `scripts/fetch_weather.py` every morning
+and saves the result to `weather.json` on the `weather-data` branch, which the
+app reads. This keeps the site off Open-Meteo's daily request limit, which
+Render's free servers otherwise hit. To update it now, run the **Daily weather**
+workflow from the Actions tab (or `gh workflow run weather.yml`).
 
 ## Deploying (Render, free)
 
