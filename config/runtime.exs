@@ -33,7 +33,15 @@ if config_env() == :prod do
       You can generate one by calling: mix phx.gen.secret
       """
 
-  host = System.get_env("PHX_HOST") || "example.com"
+  # Render's generated secrets are 256-bit values (~44 chars), but cookie
+  # sessions need at least 64 bytes, so stretch shorter ones.
+  secret_key_base =
+    if byte_size(secret_key_base) < 64,
+      do: :crypto.hash(:sha512, secret_key_base) |> Base.encode64(),
+      else: secret_key_base
+
+  # Render sets RENDER_EXTERNAL_HOSTNAME (e.g. ww-hub.onrender.com) for web services.
+  host = System.get_env("PHX_HOST") || System.get_env("RENDER_EXTERNAL_HOSTNAME") || "example.com"
   port = String.to_integer(System.get_env("PORT") || "4000")
 
   config :ww_hub, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")

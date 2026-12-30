@@ -42,3 +42,23 @@ Then open <http://localhost:4000>. No database or API keys required.
 
 Flow status is Dreamflows' general classification; check a guidebook for your
 craft and skill level before choosing a run.
+
+## Deploying (Render, free)
+
+The repo includes a `Dockerfile` and a `render.yaml` Blueprint.
+
+1. Sign in to [Render](https://render.com) with GitHub.
+2. **New → Blueprint**, pick this repo, and apply. Render builds the Docker
+   image, generates `SECRET_KEY_BASE`, and serves the app at
+   `https://<name>.onrender.com`. Pushes to `main` redeploy automatically.
+
+Free instances sleep after 15 minutes without traffic (an open tab keeps it
+awake) and take about a minute to wake; data is fetched fresh on boot.
+
+To test the production image locally:
+
+```sh
+docker build -t ww-hub .
+docker run -p 4001:10000 -e PORT=10000 -e PHX_HOST=localhost \
+  -e SECRET_KEY_BASE="$(mix phx.gen.secret)" ww-hub
+```
