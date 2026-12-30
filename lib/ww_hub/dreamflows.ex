@@ -16,7 +16,19 @@ defmodule WwHub.Dreamflows do
 
   defmodule Reach do
     @moduledoc false
-    defstruct [:id, :river, :place, :section, :kind, :lat, :lon, :time, :note, days: %{}]
+    defstruct [
+      :id,
+      :river,
+      :place,
+      :section,
+      :kind,
+      :lat,
+      :lon,
+      :time,
+      :note,
+      :nws_id,
+      days: %{}
+    ]
   end
 
   @statuses %{
@@ -220,6 +232,7 @@ defmodule WwHub.Dreamflows do
       lon: lon,
       time: row |> Floki.find("td.TimeColL") |> Floki.text() |> clean(),
       note: row |> Floki.children() |> List.last() |> Floki.text() |> clean_note(),
+      nws_id: nws_id(row),
       days: dates |> Enum.zip(flows) |> Enum.reject(fn {date, _} -> is_nil(date) end) |> Map.new()
     }
   end
@@ -248,6 +261,22 @@ defmodule WwHub.Dreamflows do
       end
 
     %{status: status, flow: flow, text: text, source: :forecast}
+  end
+
+  # The "River Forecast Center" link carries the NWS forecast point id, e.g.
+  # cnrfc.noaa.gov/graphicalRVF.php?id=CREC1 or nwrfc.../flowplot.cgi?CHTO3
+  defp nws_id(row) do
+    row
+    |> Floki.find("a")
+    |> Floki.attribute("onclick")
+    |> Enum.find_value(fn onclick ->
+      if onclick =~ "selRemote" do
+        case Regex.run(~r/(?:\?id=|flowplot\.cgi\?)([A-Z0-9]{5})\b/, onclick) do
+          [_, id] -> id
+          nil -> nil
+        end
+      end
+    end)
   end
 
   defp coords(row) do

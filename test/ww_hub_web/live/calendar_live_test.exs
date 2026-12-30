@@ -17,6 +17,7 @@ defmodule WwHubWeb.CalendarLiveTest do
           id: "1",
           river: "American",
           place: "Chili Bar",
+          nws_id: "CBRC1",
           section: "West Sierra",
           lat: 38.77,
           lon: -120.82,
@@ -52,6 +53,13 @@ defmodule WwHubWeb.CalendarLiveTest do
           days: %{@today => flow.(:unknown, "")}
         }
       ],
+      nws: %{
+        "CBRC1" => %{
+          @today => %{low: 1200, high: 1800},
+          Date.add(@today, 5) => %{low: 900, high: 950}
+        }
+      },
+      nws_updated_at: ~U[2026-12-29 17:00:00Z],
       weather: %{
         {38.77, -120.82} => %{
           Date.add(@today, 6) => %{code: 61, high: 51.2, low: 38.0, precip: 0.42, pop: 80}
@@ -76,6 +84,11 @@ defmodule WwHubWeb.CalendarLiveTest do
     assert html =~ "gauge 3:30p"
     assert html =~ "fantasy 1,300"
     assert html =~ "forecast was 1,300"
+    # NWS low–high under the Dreamflows values, and on days past Dreamflows' forecast.
+    assert html =~ "NWS 1.2k–1.8k"
+    assert html =~ "NWS forecast 1,200–1,800 cfs"
+    assert html =~ "NWS 900–950"
+    assert html =~ "NWS + wx"
     # Kern has no gauge reading, so today's value is labeled as a forecast.
     assert html =~ ~r/5,000\s*<\/div>\s*<div[^>]*>\s*forecast/
     assert html =~ "5,000"

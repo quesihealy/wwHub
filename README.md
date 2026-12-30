@@ -11,6 +11,10 @@ report with daily weather from [Open-Meteo](https://open-meteo.com) into a
   Dreamflows' realtime report (with its time, and "est" for estimated flows),
   with the fantasy forecast in small text underneath. Gauges without a realtime
   reading (the Oregon reaches) show the forecast, labeled as such.
+- **NWS low–high:** where Dreamflows links a reach to an NWS River Forecast
+  Center point (~75 reaches), each forecast day also shows the NWS forecast's
+  daily low–high in small text — including days past Dreamflows' 4-day window
+  (up to ~5 days in California, ~7 in Oregon).
 - **Weather:** 10-day daily forecast at each gauge's coordinates. Days 5–10 are
   weather-only since flow forecasts stop at 4 days.
 - **Live:** `WwHub.Conditions` refreshes gauges every 15 minutes (weather
@@ -35,6 +39,7 @@ Then open <http://localhost:4000>. No database or API keys required.
 | Module | Role |
 | --- | --- |
 | `WwHub.Dreamflows` | Fetches and parses the Fantasy report and realtime CSV |
+| `WwHub.Nws` | NWS forecast series → daily low–high (Pacific days) |
 | `WwHub.Geo` | Distance math and town / ZIP lookup |
 | `WwHub.Weather` | Batched Open-Meteo daily forecasts |
 | `WwHub.Conditions` | Refresh loop, ETS snapshot, PubSub broadcast |

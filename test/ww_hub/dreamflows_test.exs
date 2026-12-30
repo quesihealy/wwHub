@@ -49,6 +49,12 @@ defmodule WwHub.DreamflowsTest do
            ]
   end
 
+  test "picks up the NWS forecast point id from the RFC link", %{report: report} do
+    assert reach(report, "Near Brookings").nws_id == "CHTO3"
+    assert reach(report, "At Jedediah Smith").nws_id == "CREC1"
+    assert reach(report, "Above Applegate Lake").nws_id == nil
+  end
+
   test "dedupes gauges listed under more than one section", %{report: report} do
     ids = Enum.map(report.reaches, & &1.id)
     assert ids == Enum.uniq(ids)

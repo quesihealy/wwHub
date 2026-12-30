@@ -10,7 +10,7 @@ defmodule WwHub.Conditions do
   use GenServer
   require Logger
 
-  alias WwHub.{Dreamflows, Weather}
+  alias WwHub.{Dreamflows, Nws, Weather}
 
   @topic "conditions"
   @table __MODULE__
@@ -43,6 +43,12 @@ defmodule WwHub.Conditions do
   end
 
   def weather_for(_snapshot, _reach, _date), do: nil
+
+  @doc "NWS forecast low/high (cfs) for a reach on a date, if any."
+  def nws_for(snapshot, %{nws_id: id}, date) when is_binary(id),
+    do: get_in(snapshot.nws, [id, date])
+
+  def nws_for(_snapshot, _reach, _date), do: nil
 
   # Round to ~1km so nearby gauges share one forecast.
   defp coord_key(lat, lon), do: {Float.round(lat, 2), Float.round(lon, 2)}
@@ -80,6 +86,7 @@ defmodule WwHub.Conditions do
       previous
       |> refresh_flows()
       |> refresh_weather()
+      |> refresh_nws()
       |> Map.put(:refreshing, false)
 
     :ets.insert(@table, {:snapshot, snapshot})
@@ -131,9 +138,31 @@ defmodule WwHub.Conditions do
     if weather_stale?(snapshot), do: fetch_weather(snapshot), else: snapshot
   end
 
-  defp weather_stale?(%{weather_updated_at: nil}), do: true
+  defp weather_stale?(%{weather_updated_at: at}), do: stale?(at)
 
-  defp weather_stale?(%{weather_updated_at: at}),
+  # NWS forecasts are only reissued a few times a day, so refresh hourly too.
+  defp refresh_nws(%{reaches: []} = snapshot), do: snapshot
+
+  defp refresh_nws(snapshot) do
+    if stale?(snapshot.nws_updated_at) do
+      ids = for %{nws_id: id} <- snapshot.reaches, is_binary(id), uniq: true, do: id
+
+      case Nws.fetch(ids) do
+        {:ok, nws} ->
+          %{snapshot | nws: nws, nws_updated_at: DateTime.utc_now()}
+
+        {:error, reason} ->
+          Logger.warning("NWS fetch failed: #{reason}")
+          %{snapshot | errors: snapshot.errors ++ ["NWS forecasts: #{reason}"]}
+      end
+    else
+      snapshot
+    end
+  end
+
+  defp stale?(nil), do: true
+
+  defp stale?(at),
     do: DateTime.diff(DateTime.utc_now(), at, :millisecond) >= @weather_every - :timer.minutes(1)
 
   defp fetch_weather(snapshot) do
@@ -187,6 +216,8 @@ defmodule WwHub.Conditions do
       reaches: [],
       forecast_reaches: [],
       weather: %{},
+      nws: %{},
+      nws_updated_at: nil,
       dates: [],
       report_title: nil,
       flows_updated_at: nil,

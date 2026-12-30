@@ -144,7 +144,8 @@ defmodule WwHubWeb.CalendarLive do
       reaches: with_data,
       hidden_count: length(without_data),
       sections: with_data |> Enum.map(& &1.section) |> Enum.uniq(),
-      forecast_dates: for(r <- with_data, {date, _} <- r.days, into: MapSet.new(), do: date)
+      forecast_dates: for(r <- with_data, {date, _} <- r.days, into: MapSet.new(), do: date),
+      nws_dates: for({_, days} <- snapshot.nws, {date, _} <- days, into: MapSet.new(), do: date)
     )
     |> assign_rows()
   end
@@ -383,9 +384,11 @@ defmodule WwHubWeb.CalendarLive do
                   "mt-0.5 whitespace-nowrap text-[11px] font-normal sm:mt-1 sm:text-xs",
                   @open_counts[date] > 0 && "text-emerald-700 dark:text-emerald-400"
                 ]}>
-                  {if MapSet.member?(@forecast_dates, date),
-                    do: "#{@open_counts[date]} open",
-                    else: "wx only"}
+                  {cond do
+                    MapSet.member?(@forecast_dates, date) -> "#{@open_counts[date]} open"
+                    MapSet.member?(@nws_dates, date) -> "NWS + wx"
+                    true -> "wx only"
+                  end}
                 </div>
               </th>
             </tr>
@@ -453,6 +456,7 @@ defmodule WwHubWeb.CalendarLive do
                 weather={Conditions.weather_for(@snapshot, reach, date)}
                 forecast?={MapSet.member?(@forecast_dates, date)}
                 today?={date == hd(@snapshot.dates)}
+                nws={Conditions.nws_for(@snapshot, reach, date)}
               />
             </tr>
           </tbody>
@@ -476,6 +480,7 @@ defmodule WwHubWeb.CalendarLive do
   attr :weather, :map, default: nil
   attr :forecast?, :boolean, default: false
   attr :today?, :boolean, default: false
+  attr :nws, :map, default: nil
 
   defp day_cell(assigns) do
     status = if assigns.flow, do: assigns.flow.status, else: :none
@@ -487,9 +492,9 @@ defmodule WwHubWeb.CalendarLive do
         status: status,
         weather: weather,
         wx: weather && Weather.describe(weather.code),
-        # In flow-forecast columns, pin the weather to the bottom of the cell so
-        # it lines up across the row regardless of how many gauge lines there are.
-        split?: assigns.forecast? and not is_nil(weather)
+        # Where there's a flow forecast, pin the weather to the bottom of the cell
+        # so it lines up across the row regardless of how many flow lines there are.
+        split?: (assigns.forecast? or not is_nil(assigns.nws)) and not is_nil(weather)
       )
 
     ~H"""
@@ -502,11 +507,15 @@ defmodule WwHubWeb.CalendarLive do
           status_class(@status)
         ]
       }
-      title={tooltip(@flow, @weather, @wx)}
+      title={tooltip(@flow, @nws, @weather, @wx)}
     >
       <div class={@split? && "flex h-full flex-col justify-between gap-1"}>
         <div>
-          <div class="text-[13px] font-semibold tabular-nums sm:text-sm">
+          <%!-- Past Dreamflows' forecast days, the NWS range stands in for the flow. --%>
+          <div
+            :if={@forecast? or is_nil(@nws)}
+            class="text-[13px] font-semibold tabular-nums sm:text-sm"
+          >
             {cond do
               @flow && @flow.text != "" -> @flow.text
               @forecast? -> "?"
@@ -530,6 +539,15 @@ defmodule WwHubWeb.CalendarLive do
             class="text-[10px] leading-tight opacity-70 sm:text-[11px]"
           >
             forecast
+          </div>
+          <div
+            :if={@nws}
+            class={[
+              "whitespace-nowrap text-[10px] leading-tight tabular-nums sm:text-[11px]",
+              if(@forecast?, do: "opacity-70", else: "font-medium")
+            ]}
+          >
+            NWS {nws_range(@nws)}
           </div>
         </div>
         <div :if={@weather}>
@@ -575,7 +593,7 @@ defmodule WwHubWeb.CalendarLive do
 
   defp status_class(_), do: "text-zinc-400 dark:text-zinc-500"
 
-  defp tooltip(flow, weather, wx) do
+  defp tooltip(flow, nws, weather, wx) do
     flow_part =
       cond do
         is_nil(flow) or flow.text == "" ->
@@ -599,10 +617,34 @@ defmodule WwHubWeb.CalendarLive do
         do:
           "#{elem(wx, 1)}, #{round(weather.high)}°/#{round(weather.low)}°F, #{weather.pop || 0}% chance of precip"
 
-    [flow_part, wx_part] |> Enum.reject(&is_nil/1) |> Enum.join(" · ")
+    nws_part =
+      if nws, do: "NWS forecast #{number(nws.low)}–#{number(nws.high)} cfs"
+
+    [flow_part, nws_part, wx_part] |> Enum.reject(&is_nil/1) |> Enum.join(" · ")
   end
 
   defp radii, do: @radii
+
+  # Compact low–high for the cell: 209–736, 4.2k–7.5k, 17k–19k.
+  defp nws_range(%{low: low, high: high}) when low == high, do: compact(low)
+  defp nws_range(%{low: low, high: high}), do: "#{compact(low)}–#{compact(high)}"
+
+  defp compact(n) when n < 1000, do: Integer.to_string(n)
+
+  defp compact(n) when n < 10_000 do
+    thousands = Float.round(n / 1000, 1)
+    if thousands == trunc(thousands), do: "#{trunc(thousands)}k", else: "#{thousands}k"
+  end
+
+  defp compact(n), do: "#{round(n / 1000)}k"
+
+  defp number(n),
+    do:
+      n
+      |> Integer.to_string()
+      |> String.reverse()
+      |> String.replace(~r/(\d{3})(?=\d)/, "\\1,")
+      |> String.reverse()
 
   # "15:30" -> "3:30p"
   defp short_time(time) do
