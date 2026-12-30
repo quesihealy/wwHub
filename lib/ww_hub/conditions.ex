@@ -59,6 +59,8 @@ defmodule WwHub.Conditions do
   def init(opts) do
     :ets.new(@table, [:named_table, :protected, read_concurrency: true])
     :ets.insert(@table, {:snapshot, empty()})
+    # Seeing this more than once per boot means the process crashed and restarted.
+    Logger.info("Conditions started (#{inspect(self())})")
     if Keyword.get(opts, :auto_refresh, true), do: send(self(), :refresh)
     {:ok, %{timer: nil, last_refresh: nil}}
   end
@@ -79,6 +81,8 @@ defmodule WwHub.Conditions do
 
   defp do_refresh(state) do
     if state.timer, do: Process.cancel_timer(state.timer)
+    started = System.monotonic_time(:millisecond)
+    Logger.info("Refresh started")
     previous = snapshot()
     broadcast(%{previous | refreshing: true})
 
@@ -94,6 +98,13 @@ defmodule WwHub.Conditions do
 
     delay = if snapshot.errors == [], do: @refresh_every, else: @retry_after
 
+    Logger.info(
+      "Refresh finished in #{System.monotonic_time(:millisecond) - started}ms: " <>
+        "#{length(snapshot.reaches)} reaches, #{map_size(snapshot.weather)} weather points, " <>
+        "#{map_size(snapshot.nws)} NWS forecasts, errors: #{inspect(snapshot.errors)}; " <>
+        "next in #{div(delay, 1000)}s"
+    )
+
     %{
       state
       | timer: Process.send_after(self(), :refresh, delay),
@@ -101,19 +112,34 @@ defmodule WwHub.Conditions do
     }
   end
 
+  # Logs before and after each fetch, so a hang or crash shows up as a "started"
+  # line with no matching "finished" or "failed" one.
+  defp log_fetch(name, fun) do
+    Logger.info("Fetch #{name} started")
+    started = System.monotonic_time(:millisecond)
+    result = fun.()
+    elapsed = System.monotonic_time(:millisecond) - started
+
+    case result do
+      {:ok, _} -> Logger.info("Fetch #{name} finished in #{elapsed}ms")
+      {:error, reason} -> Logger.warning("Fetch #{name} failed in #{elapsed}ms: #{reason}")
+    end
+
+    result
+  end
+
   defp refresh_flows(snapshot) do
     snapshot =
-      case Dreamflows.fetch() do
+      case log_fetch("Dreamflows forecast", &Dreamflows.fetch/0) do
         {:ok, %{reaches: reaches, title: title}} ->
           %{snapshot | forecast_reaches: reaches, report_title: title, errors: []}
 
         {:error, reason} ->
-          Logger.warning("Dreamflows fetch failed: #{reason}")
           %{snapshot | errors: ["Flows: #{reason}"]}
       end
 
     # Today's column shows the latest actual gauge reading where there is one.
-    case Dreamflows.fetch_realtime() do
+    case log_fetch("Dreamflows realtime", &Dreamflows.fetch_realtime/0) do
       {:ok, realtime} ->
         %{
           snapshot
@@ -122,8 +148,6 @@ defmodule WwHub.Conditions do
         }
 
       {:error, reason} ->
-        Logger.warning("Dreamflows realtime fetch failed: #{reason}")
-
         %{
           snapshot
           | reaches: snapshot.forecast_reaches,
@@ -147,12 +171,11 @@ defmodule WwHub.Conditions do
     if stale?(snapshot.nws_updated_at) do
       ids = for %{nws_id: id} <- snapshot.reaches, is_binary(id), uniq: true, do: id
 
-      case Nws.fetch(ids) do
+      case log_fetch("NWS (#{length(ids)} points)", fn -> Nws.fetch(ids) end) do
         {:ok, nws} ->
           %{snapshot | nws: nws, nws_updated_at: DateTime.utc_now()}
 
         {:error, reason} ->
-          Logger.warning("NWS fetch failed: #{reason}")
           %{snapshot | errors: snapshot.errors ++ ["NWS forecasts: #{reason}"]}
       end
     else
@@ -171,7 +194,7 @@ defmodule WwHub.Conditions do
         coord_key(lat, lon)
       end
 
-    case Weather.fetch(coords) do
+    case log_fetch("weather (#{length(coords)} points)", fn -> Weather.fetch(coords) end) do
       {:ok, weather} ->
         %{
           snapshot
@@ -181,8 +204,6 @@ defmodule WwHub.Conditions do
         }
 
       {:error, reason} ->
-        Logger.warning("Weather fetch failed: #{reason}")
-
         %{
           snapshot
           | dates: calendar_dates(snapshot.weather, snapshot),
